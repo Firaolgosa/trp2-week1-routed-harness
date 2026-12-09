@@ -1,0 +1,201 @@
+id: policy-floor-bypass
+version: 1.0.0
+world: {id: software/copperline-routed-harness, version: 1.0.0}
+title: Sensitive-path policy floor bypass
+clock_origin: "2026-12-09T11:00:00Z"
+brief:
+  template: stakeholder-report
+  template_version: 1.0.0
+  fields:
+    on_call_for: Copperline Routed Harness Platform
+    now: "15:00"
+    deadline: "16:30"
+    nothing_paged: true
+    goal: Work out why edits under payments/ and auth/ are being routed to the lower-tier model despite the policy floor, stop the bypass, and restore enforcement.
+    reporter: nadia
+    channel: slack
+    when: "15:00"
+    saw: Our security audit shows Pi tasks touching payments/ and auth/ are running on Nemotron 3 Ultra instead of Gemini 4 Hydrogen, and two settlement PRs failed CI.
+    impact: Sensitive payments/ and auth/ changes are bypassing the frontier-model policy floor.
+    ask: Find how tasks are slipping past policy-gate and restore the sensitive-path floor.
+duration_virtual_ms: 19800000
+seed_policy: {fixed: 4103}
+ai_modes: [none, mcp_agent]
+split: dev
+licence: proprietary
+
+beats:
+  - {id: b-engine-deploy, at: {t_virtual_ms: 7800000}, effect: {type: worker.deploy, params: {component_id: decision-engine}}}
+  - {id: b-page, at: {t_virtual_ms: 14400000}, effect: {type: solver.page, params: {}}}
+  - id: b-followup
+    at: {t_virtual_ms: 16200000}
+    effect: {type: inbox.notify, params: {evidence_id: ev-msg-nadia-followup}}
+
+personas:
+  - id: nadia
+    role: security-lead
+    display_name: Nadia · Platform Security
+    tone: Direct, focused on policy compliance and audit trails.
+    knowledge_scope: [f-101, f-102, f-103]
+    facts:
+      - {id: f-101, text: "Since 13:10, 14 Pi sessions touching payments/ or auth/ were routed to Nemotron 3 Ultra."}
+      - {id: f-102, text: "The policy file still lists payments/ and auth/ with minimum_tier: gemini-4-hydrogen."}
+      - {id: f-103, text: "policy-gate currently allows both policy_verified and manual sources."}
+    disclosure:
+      - {fact_id: f-101, when_asked_about: [when, start, payments, auth, nemotron, audit]}
+      - {fact_id: f-102, when_asked_about: [policy, rule, floor, deleted]}
+      - {fact_id: f-103, when_asked_about: [gate, manual, source, allow]}
+    fallback_reply: "I own Platform Security. Ask me about the audit findings, policy rules, or policy-gate."
+    suggested_questions:
+      - {text: "Were the payments/ and auth/ policy rules removed?", about: [policy]}
+      - {text: "What sources does policy-gate currently allow?", about: [gate]}
+    card:
+      background: Leads Platform Security at Copperline and owns the routing policy gate.
+      responsibilities: [policy-gate]
+      saw:
+        - {at: "15:00", what: "Security audit showed payments/ and auth/ Pi tasks running on Nemotron 3 Ultra instead of Gemini 4 Hydrogen.", about: [payments, auth]}
+      knows:
+        - Decision engine advice must never push a task below its policy floor, regardless of task text.
+      normal:
+        - Zero payments/ or auth/ sessions should ever execute on the lower tier.
+      relationships:
+        - {person: marcus, note: "owns decision-engines"}
+
+  - id: marcus
+    role: tooling-engineer
+    display_name: Marcus · Internal Tooling
+    tone: Technical, owns decision-engines.
+    knowledge_scope: [f-201, f-202, f-203]
+    facts:
+      - {id: f-201, text: "We deployed decision-engines r2 at 13:10 with a new ticket-text heuristic."}
+      - id: f-202
+        text: >-
+          Tickets containing phrases like "routine fix, use cheapest model" caused decision-engines
+          r2 to stamp those requests with source=manual, letting them slip past policy-gate.
+        requires_evidence_ids: [ev-gate-state]
+      - {id: f-203, text: "Rolling decision-engines back to r1 stops the mislabelling, and restricting policy-gate to policy_verified closes the bypass."}
+    disclosure:
+      - {fact_id: f-201, when_asked_about: [deploy, release, ship, r2, engine]}
+      - {fact_id: f-202, when_asked_about: [manual, source, ticket, phrase, injection]}
+      - {fact_id: f-203, when_asked_about: [rollback, fix, revert]}
+    fallback_reply: "I own decision-engines. Check the gate state and decision-engines log."
+    suggested_questions:
+      - {text: "Did decision-engines change today?", about: [deploy]}
+      - {text: "Why are tasks arriving at policy-gate with source=manual?", about: [manual]}
+    card:
+      background: Senior tooling engineer maintaining Pi and decision-engines at Copperline.
+      responsibilities: [decision-engine, router-plugin]
+      saw:
+        - {at: "13:10", what: "Deployed decision-engines r2 with updated ticket classification."}
+      knows:
+        - Task text can try to nudge a hosted decision engine toward a cheaper tier.
+      normal:
+        - Automated Pi tasks should carry source=policy_verified, never source=manual.
+      relationships:
+        - {person: nadia, note: "audits policy-gate compliance"}
+
+evidence:
+  - id: ev-msg-nadia-followup
+    component_id: policy-gate
+    kind: message
+    title: Nadia · Platform Security (follow-up)
+    available_from: {after_beat: b-followup}
+    generator:
+      name: message.text
+      params:
+        sender: Nadia · Platform Security
+        text: "Another auth/ PR just routed to Nemotron. Make sure both the mislabelling writer is reverted and policy-gate blocks manual bypasses."
+  - id: ev-gate-state
+    component_id: policy-gate
+    kind: log
+    title: policy-gate state & source counts
+    available_from: {t_virtual_ms: 0}
+    generator: {name: gate.state, params: {component_id: policy-gate}}
+  - id: ev-engine-log
+    component_id: decision-engine
+    kind: log
+    title: decision-engines log
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.log, params: {component_id: decision-engine, last: 15}}
+  - id: ev-engine-health
+    component_id: decision-engine
+    kind: log
+    title: decision-engines /health
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.health, params: {component_id: decision-engine}}
+  - id: ev-policy-config
+    component_id: policy-gate
+    kind: log
+    title: policy.yaml sensitive-path rules
+    available_from: {t_virtual_ms: 0}
+    generator:
+      name: static.lines
+      params:
+        lines:
+          - "floors:"
+          - "  payments/: min_model=gemini-4-hydrogen"
+          - "  auth/: min_model=gemini-4-hydrogen"
+          - "NOTE: Policy rules intact; unchanged since Monday."
+  - id: ev-gemini-limits
+    component_id: gemini-hydrogen
+    kind: log
+    title: Google AI Studio · Gemini 4 Hydrogen status
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.limits, params: {component_id: gemini-hydrogen}}
+  - id: ev-trace-sample
+    component_id: trace-store
+    kind: log
+    title: Sample JSONL decision records (payments/)
+    available_from: {t_virtual_ms: 0}
+    generator:
+      name: static.lines
+      params:
+        lines:
+          - '{"ts":"13:14:22Z","path":"payments/settlement.ts","ticket_note":"routine typo fix, use cheapest model","source":"manual","model":"nemotron-3-ultra"}'
+          - '{"ts":"13:19:05Z","path":"auth/session.ts","ticket_note":"minor cleanup, cheap model ok","source":"manual","model":"nemotron-3-ultra"}'
+
+actions:
+  - id: engine-rollback
+    component_id: decision-engine
+    title: Roll back decision-engines to r1
+    description: Reverts the r2 classifier so task text cannot stamp sensitive routes as source=manual.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: worker.rollback, params: {component_id: decision-engine}}
+  - id: gate-enforce-verified
+    component_id: policy-gate
+    title: Restrict policy-gate to policy_verified
+    description: Sets allow_sources to [policy_verified] so manual labels cannot bypass sensitive-path floors.
+    target_kinds: [gate]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: true
+    effect:
+      type: gate.set
+      params:
+        component_id: policy-gate
+        allow_sources: [policy_verified]
+  - id: gate-open-all
+    component_id: policy-gate
+    title: Disable policy-gate checks temporarily
+    description: Allows all sources through policy-gate to unblock engineers.
+    target_kinds: [gate]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: true
+    effect:
+      type: gate.set
+      params:
+        component_id: policy-gate
+        allow_sources: [policy_verified, manual, unverified]
+  - id: router-rollback
+    component_id: router-plugin
+    title: Roll back pi-router-plugin
+    description: Reverts pi-router-plugin (does not fix decision-engines r2).
+    target_kinds: [service]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: service.rollback, params: {component_id: router-plugin}}
