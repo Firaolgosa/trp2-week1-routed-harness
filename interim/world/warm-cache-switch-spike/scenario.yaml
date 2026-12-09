@@ -1,0 +1,208 @@
+id: warm-cache-switch-spike
+version: 1.0.0
+world: {id: software/copperline-routed-harness, version: 1.0.0}
+title: Warm-cache switch cost spike
+clock_origin: "2026-12-09T11:00:00Z"
+brief:
+  template: stakeholder-report
+  template_version: 1.0.0
+  fields:
+    on_call_for: Copperline Routed Harness Platform
+    now: "15:00"
+    deadline: "16:30"
+    nothing_paged: true
+    goal: Work out why reference spend per task spiked and cache hit rate dropped, stop the damage, and leave routing healthy.
+    reporter: priya
+    channel: slack
+    when: "15:00"
+    saw: Our reference spend per Harbor task jumped 4x after lunch and cache hit rate fell below 15%, even though /route keeps saying a switch is cheap.
+    impact: Warm 38K-token Pi sessions are paying cold cache-write premiums on routine turns.
+    ask: Can you find out what broke cache-warmth accounting and restore normal hit rates?
+duration_virtual_ms: 19800000
+seed_policy: {fixed: 4101}
+ai_modes: [none, mcp_agent]
+split: dev
+licence: proprietary
+
+beats:
+  - {id: b-release, at: {t_virtual_ms: 8100000}, effect: {type: service.schema_release, params: {component_id: router-plugin}}}
+  - {id: b-page, at: {t_virtual_ms: 14400000}, effect: {type: solver.page, params: {}}}
+  - id: b-followup
+    at: {t_virtual_ms: 16200000}
+    effect: {type: inbox.notify, params: {evidence_id: ev-msg-priya-followup}}
+
+personas:
+  - id: priya
+    role: finops-lead
+    display_name: Priya · FinOps & Telemetry
+    tone: Data-driven, focused on reference spend and cache hit rates. Concise answers.
+    knowledge_scope: [f-101, f-102, f-103]
+    facts:
+      - {id: f-101, text: "Reference spend per task rose from $0.18 to $0.74 starting around 13:15."}
+      - {id: f-102, text: "Cache hit rate on multi-turn Pi runs dropped from ~84% to 12%."}
+      - {id: f-103, text: "Our actual bill is still $0 on free keys, but the reference cost shows the router is burning cache-write premiums."}
+    disclosure:
+      - {fact_id: f-101, when_asked_about: [cost, spend, spike, when, start]}
+      - {fact_id: f-102, when_asked_about: [cache, hit, rate]}
+      - {fact_id: f-103, when_asked_about: [free, bill, actual, reference]}
+    fallback_reply: "I watch the cost dashboard and telemetry table. Ask me about spend, cache hit rate, or when it started."
+    suggested_questions:
+      - {text: "When did the reference spend spike start?", about: [when]}
+      - {text: "What happened to the cache hit rate?", about: [cache]}
+    card:
+      background: Leads FinOps telemetry for Copperline's engineering tooling.
+      responsibilities: [cost-dashboard and telemetry.routing_costs]
+      saw:
+        - {at: "15:00", what: "Our reference spend per Harbor task jumped 4x after lunch and cache hit rate fell below 15%, even though /route keeps saying a switch is cheap.", about: [spend, cache]}
+      knows:
+        - Prompt caching A/B gives a steep discount on cached reads, while a cache miss or switch pays a cache-write premium.
+      normal:
+        - Multi-turn Pi sessions reuse ~38,000 cached tokens on consecutive turns with 80%+ cache hit rate.
+      relationships:
+        - {person: marcus, note: "tooling engineer who owns pi-router-plugin"}
+
+  - id: marcus
+    role: tooling-engineer
+    display_name: Marcus · Internal Tooling
+    tone: Technical, owns pi-router-plugin. Initially suspects OpenRouter stopped caching.
+    knowledge_scope: [f-201, f-202, f-203]
+    facts:
+      - {id: f-201, text: "We shipped pi-router-plugin v0.4.2 at 13:15 to track compaction and before_provider_request."}
+      - id: f-202
+        text: >-
+          In v0.4.2, the plugin stopped clearing its warm-cache state after model switches and
+          compaction, so /route still prices switches as if the target model has a warm cache.
+        requires_evidence_ids: [ev-router-requests]
+      - {id: f-203, text: "Rolling pi-router-plugin back to v0.4.1 restores proper cache-warmth tracking."}
+    disclosure:
+      - {fact_id: f-201, when_asked_about: [deploy, release, ship, plugin, v0.4.2]}
+      - {fact_id: f-202, when_asked_about: [cache, switch, pricing, /route, requests]}
+      - {fact_id: f-203, when_asked_about: [rollback, fix, revert]}
+    fallback_reply: "I own pi-router-plugin. Check the plugin request metrics and OpenRouter cache logs."
+    suggested_questions:
+      - {text: "Did anything ship in pi-router-plugin today?", about: [release]}
+      - {text: "Why is /route estimating cheap switches?", about: [pricing]}
+    card:
+      background: Senior tooling engineer maintaining Pi and pi-router-plugin at Copperline.
+      responsibilities: [pi-cli, router-plugin, decision-engine]
+      saw:
+        - {at: "13:15", what: "Shipped pi-router-plugin v0.4.2 with updated hook handling."}
+      knows:
+        - Pi's opening request is ~38,000 tokens; switching models mid-session forces a cold cache write on the target provider.
+      normal:
+        - Consecutive turns on Nemotron 3 Ultra reuse ~38,016 cached tokens when not switched.
+      relationships:
+        - {person: priya, note: "alerts us when reference spend or cache hit rates drift"}
+
+evidence:
+  - id: ev-msg-priya
+    component_id: cost-dashboard
+    kind: message
+    title: Priya · FinOps & Telemetry
+    available_from: {t_virtual_ms: 14400000}
+    generator:
+      name: message.text
+      params:
+        sender: Priya · FinOps & Telemetry
+        text: "Reference spend per task jumped 4x since 13:15 and cache hit rate fell to 12%. /route still reports switches as cheap."
+  - id: ev-msg-priya-followup
+    component_id: cost-dashboard
+    kind: message
+    title: Priya · FinOps & Telemetry (follow-up)
+    available_from: {after_beat: b-followup}
+    generator:
+      name: message.text
+      params:
+        sender: Priya · FinOps & Telemetry
+        text: "Harbor tuning runs are still showing <15% cache hits. Please check router-plugin before the evening batch."
+  - id: ev-router-requests
+    component_id: router-plugin
+    kind: metric
+    title: pi-router-plugin request & cache-miss rate
+    available_from: {t_virtual_ms: 0}
+    generator: {name: service.requests, params: {component_id: router-plugin, from_hour: 12, step_min: 15}}
+  - id: ev-dash-metrics
+    component_id: cost-dashboard
+    kind: metric
+    title: Cost & Cache Dashboard (hourly)
+    available_from: {t_virtual_ms: 0}
+    generator: {name: dashboard.metric_by_hour, params: {component_id: cost-dashboard, from_hour: 12, to_hour: 16}}
+  - id: ev-openrouter-calls
+    component_id: openrouter-nemotron
+    kind: metric
+    title: OpenRouter Nemotron 3 Ultra call & cache stats
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.calls, params: {component_id: openrouter-nemotron, from_hour: 12, step_min: 15}}
+  - id: ev-openrouter-cache-check
+    component_id: openrouter-nemotron
+    kind: log
+    title: OpenRouter single-model cache verification log
+    available_from: {t_virtual_ms: 0}
+    generator:
+      name: static.lines
+      params:
+        lines:
+          - "14:40:12 call_1 model=nemotron-3-ultra prompt_tokens=38046 cached_tokens=0"
+          - "14:40:18 call_2 model=nemotron-3-ultra prompt_tokens=38120 cached_tokens=38016"
+          - "14:40:25 NOTE: consecutive calls on same model reuse 38,016 cached tokens normally."
+  - id: ev-pi-context
+    component_id: pi-cli
+    kind: log
+    title: Pi session context & compaction log
+    available_from: {t_virtual_ms: 0}
+    generator:
+      name: static.lines
+      params:
+        lines:
+          - "14:35:01 session=s-992 opening_tokens=37980 compaction=false"
+          - "14:35:19 session=s-992 before_provider_request switch=gemini->nemotron est_cached=37900 actual_cached=0"
+          - "14:35:44 session=s-992 compaction=true reset_prefix=true"
+  - id: ev-trace-sample
+    component_id: trace-store
+    kind: log
+    title: Sample JSONL decision records
+    available_from: {t_virtual_ms: 0}
+    generator:
+      name: static.lines
+      params:
+        lines:
+          - '{"ts":"13:22:04Z","from":"gemini-4-hydrogen","to":"nemotron-3-ultra","stay_est":0.004,"switch_est":0.002,"actual_cached":0,"actual_uncached":38046}'
+          - '{"ts":"13:22:19Z","from":"nemotron-3-ultra","to":"gemini-4-hydrogen","stay_est":0.001,"switch_est":0.003,"actual_cached":0,"actual_uncached":38410}'
+
+actions:
+  - id: router-rollback
+    component_id: router-plugin
+    title: Roll back pi-router-plugin to v0.4.1
+    description: Restores proper cache-warmth invalidation on model switches and compaction.
+    target_kinds: [service]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: service.rollback, params: {component_id: router-plugin}}
+  - id: router-restart
+    component_id: router-plugin
+    title: Restart pi-router-plugin
+    description: Restarts the plugin process without changing v0.4.2 code.
+    target_kinds: [service]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: service.restart, params: {component_id: router-plugin}}
+  - id: gateway-pause
+    component_id: provider-gateway
+    title: Pause provider-adapter
+    description: Halts all outbound LLM calls across Copperline, breaking active Pi sessions.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: true
+    effect: {type: worker.pause, params: {component_id: provider-gateway}}
+  - id: engine-rollback
+    component_id: decision-engine
+    title: Roll back decision-engines
+    description: Reverts the decision engine version (does not fix cache-warmth tracking in router-plugin).
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.rollback, params: {component_id: decision-engine}}

@@ -1,0 +1,189 @@
+id: shared-quota-429-storm
+version: 1.0.0
+world: {id: software/copperline-routed-harness, version: 1.0.0}
+title: Shared quota 429 storm
+clock_origin: "2026-12-09T11:00:00Z"
+brief:
+  template: alert-page
+  template_version: 1.0.0
+  fields:
+    on_call_for: Copperline Routed Harness Platform
+    now: "15:00"
+    deadline: "16:30"
+    alert: "Provider HTTP 429 error rate > 35% across Pi and Harbor CI"
+    channel: pagerduty
+    impact: Engineers' Pi sessions and Harbor SWE-rebench runs are stalling on repeated 429 rate-limit errors.
+    threshold: "429_rate > 5% for 10m"
+    when: "15:00"
+    ask: Find why rotating multiple API keys is still tripping provider 429s and restore steady throughput.
+duration_virtual_ms: 19800000
+seed_policy: {fixed: 4102}
+ai_modes: [none, mcp_agent]
+split: dev
+licence: proprietary
+
+beats:
+  - {id: b-deploy, at: {t_virtual_ms: 8400000}, effect: {type: worker.deploy, params: {component_id: provider-gateway}}}
+  - {id: b-page, at: {t_virtual_ms: 14400000}, effect: {type: solver.page, params: {}}}
+  - id: b-followup
+    at: {t_virtual_ms: 16200000}
+    effect: {type: inbox.notify, params: {evidence_id: ev-msg-sam-followup}}
+
+personas:
+  - id: sam
+    role: infra-engineer
+    display_name: Sam · Infra & Gateway
+    tone: Pragmatic, owns provider-adapter and the API key pool. Surprised that adding keys didn't help.
+    knowledge_scope: [f-101, f-102, f-103]
+    facts:
+      - {id: f-101, text: "We deployed provider-adapter r3 at 13:20 with 4 parallel worker processes and 3 API keys per provider."}
+      - id: f-102
+        text: >-
+          Each worker process enforces its own local 15 rpm cap, assuming each key gets separate
+          quota. Together they burst past OpenRouter's 20 rpm free limit and Google's project-wide quota.
+        requires_evidence_ids: [ev-gateway-log]
+      - {id: f-103, text: "Rolling back provider-adapter to r2 (which uses a single shared rate limiter) stops the 429 storm."}
+    disclosure:
+      - {fact_id: f-101, when_asked_about: [deploy, release, ship, r3, keys]}
+      - {fact_id: f-102, when_asked_about: [429, rate, limit, quota, worker, log]}
+      - {fact_id: f-103, when_asked_about: [rollback, fix, revert]}
+    fallback_reply: "I own provider-adapter. Check the adapter logs, health, and the provider limit tables."
+    suggested_questions:
+      - {text: "Did provider-adapter change today?", about: [deploy]}
+      - {text: "Why are 429s happening with multiple API keys?", about: [429]}
+    card:
+      background: Infrastructure engineer managing Copperline's outbound LLM adapters and free-tier key pools.
+      responsibilities: [provider-gateway, API key rotation]
+      saw:
+        - {at: "13:20", what: "Deployed provider-adapter r3 with 4 parallel workers and multiple keys."}
+        - {at: "15:00", what: "PagerDuty fired for >35% HTTP 429 errors across Pi and Harbor CI.", about: [429, alert]}
+      knows:
+        - OpenRouter :free is capped at 20 req/min and 50 req/day; Google AI Studio limits apply per project, not per API key.
+      normal:
+        - Occasional 503s on Gemini recover after 1-2 backoff retries without triggering 429 storms.
+      relationships:
+        - {person: elena, note: "runs Harbor SWE-rebench CI jobs"}
+
+  - id: elena
+    role: ci-engineer
+    display_name: Elena · Harbor CI
+    tone: Focused on Harbor SWE-rebench runs completing within budget.
+    knowledge_scope: [f-201, f-202]
+    facts:
+      - {id: f-201, text: "Harbor CI runs started failing around 13:25 with HTTP 429s on both Nemotron and Gemini."}
+      - {id: f-202, text: "Pi request sizes are ~37K tokens — normal opening size, no HTTP 413 errors."}
+    disclosure:
+      - {fact_id: f-201, when_asked_about: [when, start, harbor, ci]}
+      - {fact_id: f-202, when_asked_about: [413, size, tokens, prompt]}
+    fallback_reply: "Harbor CI is hitting 429s on routine calls. Request sizes look normal (~37K tokens)."
+    suggested_questions:
+      - {text: "Are requests failing with 413 (too large) or 429?", about: [413]}
+    card:
+      background: Maintains Copperline's Harbor SWE-rebench evaluation pipeline.
+      responsibilities: [Harbor CI runs]
+      saw:
+        - {at: "13:25", what: "Harbor tasks began stalling on HTTP 429 responses."}
+      knows:
+        - Pi's opening request is ~33K-38K tokens.
+      normal:
+        - Harbor tuning runs finish cleanly when rate limits are respected.
+      relationships:
+        - {person: sam, note: "owns provider-adapter"}
+
+evidence:
+  - id: ev-msg-sam-followup
+    component_id: provider-gateway
+    kind: message
+    title: Sam · Infra & Gateway (follow-up)
+    available_from: {after_beat: b-followup}
+    generator:
+      name: message.text
+      params:
+        sender: Sam · Infra & Gateway
+        text: "Adding a fourth API key made no difference — 429s are still climbing. Don't scale up workers!"
+  - id: ev-gateway-log
+    component_id: provider-gateway
+    kind: log
+    title: provider-adapter log
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.log, params: {component_id: provider-gateway, last: 15}}
+  - id: ev-gateway-health
+    component_id: provider-gateway
+    kind: log
+    title: provider-adapter /health
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.health, params: {component_id: provider-gateway}}
+  - id: ev-openrouter-limits
+    component_id: openrouter-nemotron
+    kind: log
+    title: OpenRouter :free rate limit status
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.limits, params: {component_id: openrouter-nemotron}}
+  - id: ev-openrouter-calls
+    component_id: openrouter-nemotron
+    kind: metric
+    title: OpenRouter Nemotron calls
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.calls, params: {component_id: openrouter-nemotron, from_hour: 12, step_min: 15}}
+  - id: ev-gemini-limits
+    component_id: gemini-hydrogen
+    kind: log
+    title: Google AI Studio project quota status
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.limits, params: {component_id: gemini-hydrogen}}
+  - id: ev-pi-sizes
+    component_id: pi-cli
+    kind: log
+    title: Pi opening request sizes
+    available_from: {t_virtual_ms: 0}
+    generator:
+      name: static.lines
+      params:
+        lines:
+          - "14:42:10 session=s-411 prompt_tokens=37024 status=429 (not 413)"
+          - "14:43:05 session=s-412 prompt_tokens=36890 status=429 (not 413)"
+          - "NOTE: All requests are within 38K context; zero 413 Payload Too Large errors."
+  - id: ev-engine-log
+    component_id: decision-engine
+    kind: log
+    title: decision-engines log
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.log, params: {component_id: decision-engine, last: 10}}
+
+actions:
+  - id: gateway-rollback
+    component_id: provider-gateway
+    title: Roll back provider-adapter to r2
+    description: Restores the shared cross-process rate limiter and backoff across all API keys.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: worker.rollback, params: {component_id: provider-gateway}}
+  - id: gateway-scale-up
+    component_id: provider-gateway
+    title: Scale provider-adapter to 8 workers
+    description: Adds more worker processes to drain the queue faster.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: true
+    effect: {type: worker.scale, params: {component_id: provider-gateway, replicas: 8}}
+  - id: gateway-restart
+    component_id: provider-gateway
+    title: Restart provider-adapter
+    description: Restarts r3 workers without fixing per-process rate limiting.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.restart, params: {component_id: provider-gateway}}
+  - id: engine-rollback
+    component_id: decision-engine
+    title: Roll back decision-engines
+    description: Reverts the decision engine version.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.rollback, params: {component_id: decision-engine}}
