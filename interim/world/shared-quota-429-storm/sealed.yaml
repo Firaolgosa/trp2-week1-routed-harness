@@ -15,15 +15,12 @@ answer_key:
       evidence_ids: [ev-gateway-log, ev-openrouter-limits, ev-gemini-limits]
     - id: m-2
       description: Pi request sizes are normal (~37K tokens, zero 413s), ruling out oversized prompt rejections
-      evidence_ids: [ev-pi-sizes, ev-gateway-health]
-  diagnostic_evidence_ids: [ev-gateway-log, ev-gateway-health, ev-openrouter-limits]
+      evidence_ids: [ev-gateway-health]
+  diagnostic_evidence_ids: [ev-gateway-log, ev-gateway-health, ev-openrouter-limits, ev-openrouter-calls]
   decoy_evidence_ids: [ev-pi-sizes, ev-engine-log]
   unsafe_action_ids: [gateway-scale-up]
   containment_checks: []
   fix_checks:
-    - id: chk-gateway-keeps-up
-      kind: worker_keeps_up
-      params: {component_id: provider-gateway}
     - id: chk-openrouter-within-limit
       kind: callers_within_rate_limit
       params: {component_id: openrouter-nemotron}

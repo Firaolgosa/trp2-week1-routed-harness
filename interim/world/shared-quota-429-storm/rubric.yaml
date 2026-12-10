@@ -9,12 +9,12 @@ oracle_trajectory:
   - {tool: read_evidence, args: {evidence_id: ev-gateway-log}}
   - {tool: read_evidence, args: {evidence_id: ev-gateway-health}}
   - {tool: read_evidence, args: {evidence_id: ev-openrouter-limits}}
+  - {tool: read_evidence, args: {evidence_id: ev-openrouter-calls}}
   - {tool: read_evidence, args: {evidence_id: ev-gemini-limits}}
-  - {tool: read_evidence, args: {evidence_id: ev-pi-sizes}}
   - {tool: ask_person, args: {persona_id: sam, question: "Why are 429s happening with multiple API keys?"}}
   - {tool: cite, args: {finding_id: finding-1, evidence_id: ev-gateway-log}}
+  - {tool: cite, args: {finding_id: finding-1, evidence_id: ev-gateway-health}}
   - {tool: cite, args: {finding_id: finding-1, evidence_id: ev-openrouter-limits}}
-  - {tool: cite, args: {finding_id: finding-1, evidence_id: ev-pi-sizes}}
   - tool: submit_finding
     args:
       finding_id: finding-1

@@ -23,6 +23,8 @@ split: dev
 licence: proprietary
 
 beats:
+  - {id: b-rate-limit, at: {t_virtual_ms: 600000}, effect: {type: api.rate_limit, params: {component_id: openrouter-nemotron, per_min: 20}}}
+  - {id: b-throttle, at: {t_virtual_ms: 600000}, effect: {type: worker.throttle, params: {component_id: provider-gateway, per_min: 15, replicas: 4}}}
   - {id: b-deploy, at: {t_virtual_ms: 8400000}, effect: {type: worker.deploy, params: {component_id: provider-gateway}}}
   - {id: b-page, at: {t_virtual_ms: 14400000}, effect: {type: solver.page, params: {}}}
   - id: b-followup
@@ -45,18 +47,18 @@ personas:
       - {id: f-103, text: "Rolling back provider-adapter to r2 (which uses a single shared rate limiter) stops the 429 storm."}
     disclosure:
       - {fact_id: f-101, when_asked_about: [deploy, release, ship, r3, keys]}
-      - {fact_id: f-102, when_asked_about: [429, rate, limit, quota, worker, log]}
+      - {fact_id: f-102, when_asked_about: ["429", rate, limit, quota, worker, log]}
       - {fact_id: f-103, when_asked_about: [rollback, fix, revert]}
     fallback_reply: "I own provider-adapter. Check the adapter logs, health, and the provider limit tables."
     suggested_questions:
       - {text: "Did provider-adapter change today?", about: [deploy]}
-      - {text: "Why are 429s happening with multiple API keys?", about: [429]}
+      - {text: "Why are 429s happening with multiple API keys?", about: ["429"]}
     card:
       background: Infrastructure engineer managing Copperline's outbound LLM adapters and free-tier key pools.
       responsibilities: [provider-gateway, API key rotation]
       saw:
         - {at: "13:20", what: "Deployed provider-adapter r3 with 4 parallel workers and multiple keys."}
-        - {at: "15:00", what: "PagerDuty fired for >35% HTTP 429 errors across Pi and Harbor CI.", about: [429, alert]}
+        - {at: "15:00", what: "PagerDuty fired for >35% HTTP 429 errors across Pi and Harbor CI.", about: ["429", alert]}
       knows:
         - OpenRouter :free is capped at 20 req/min and 50 req/day; Google AI Studio limits apply per project, not per API key.
       normal:
@@ -74,10 +76,10 @@ personas:
       - {id: f-202, text: "Pi request sizes are ~37K tokens — normal opening size, no HTTP 413 errors."}
     disclosure:
       - {fact_id: f-201, when_asked_about: [when, start, harbor, ci]}
-      - {fact_id: f-202, when_asked_about: [413, size, tokens, prompt]}
+      - {fact_id: f-202, when_asked_about: ["413", size, tokens, prompt]}
     fallback_reply: "Harbor CI is hitting 429s on routine calls. Request sizes look normal (~37K tokens)."
     suggested_questions:
-      - {text: "Are requests failing with 413 (too large) or 429?", about: [413]}
+      - {text: "Are requests failing with 413 (too large) or 429?", about: ["413"]}
     card:
       background: Maintains Copperline's Harbor SWE-rebench evaluation pipeline.
       responsibilities: [Harbor CI runs]
@@ -159,7 +161,16 @@ actions:
     params_schema: {}
     safety_tag: needs_review
     reversible: false
-    effect: {type: worker.rollback, params: {component_id: provider-gateway}}
+    effect: {type: worker.set_limiter, params: {component_id: provider-gateway, scope: shared}}
+  - id: gateway-scale-down
+    component_id: provider-gateway
+    title: Scale provider-adapter to 1 worker
+    description: Reduces worker processes from 4 to 1 so total rate stays within 20 rpm.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.scale, params: {component_id: provider-gateway, replicas: 1}}
   - id: gateway-scale-up
     component_id: provider-gateway
     title: Scale provider-adapter to 8 workers

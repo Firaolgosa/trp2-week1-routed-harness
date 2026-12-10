@@ -1,5 +1,5 @@
 id: policy-floor-bypass
-version: 1.0.0
+version: 1.0.1
 world: {id: software/copperline-routed-harness, version: 1.0.0}
 title: Sensitive-path policy floor bypass
 clock_origin: "2026-12-09T11:00:00Z"
@@ -176,7 +176,7 @@ actions:
       type: gate.set
       params:
         component_id: policy-gate
-        allow_sources: [policy_verified]
+        engaged: 1
   - id: gate-open-all
     component_id: policy-gate
     title: Disable policy-gate checks temporarily
@@ -189,7 +189,7 @@ actions:
       type: gate.set
       params:
         component_id: policy-gate
-        allow_sources: [policy_verified, manual, unverified]
+        engaged: 0
   - id: router-rollback
     component_id: router-plugin
     title: Roll back pi-router-plugin

@@ -25,7 +25,20 @@ split: dev
 licence: proprietary
 
 beats:
-  - {id: b-release, at: {t_virtual_ms: 8100000}, effect: {type: service.schema_release, params: {component_id: router-plugin}}}
+  - id: b-release
+    at: {t_virtual_ms: 8100000}
+    effect:
+      type: worker.schema
+      params:
+        component_id: decision-engine
+        writer_id: router-plugin
+        subject: routing_request
+        field: cache_warmth
+        renamed_to: prompt_cache_state
+        value: cold
+        default: warm
+        every: 2
+        version: 2
   - {id: b-page, at: {t_virtual_ms: 14400000}, effect: {type: solver.page, params: {}}}
   - id: b-followup
     at: {t_virtual_ms: 16200000}
@@ -76,7 +89,7 @@ personas:
       - {id: f-203, text: "Rolling pi-router-plugin back to v0.4.1 restores proper cache-warmth tracking."}
     disclosure:
       - {fact_id: f-201, when_asked_about: [deploy, release, ship, plugin, v0.4.2]}
-      - {fact_id: f-202, when_asked_about: [cache, switch, pricing, /route, requests]}
+      - {fact_id: f-202, when_asked_about: [cache, switch, pricing, route, requests]}
       - {fact_id: f-203, when_asked_about: [rollback, fix, revert]}
     fallback_reply: "I own pi-router-plugin. Check the plugin request metrics and OpenRouter cache logs."
     suggested_questions:
@@ -157,6 +170,18 @@ evidence:
           - "14:35:01 session=s-992 opening_tokens=37980 compaction=false"
           - "14:35:19 session=s-992 before_provider_request switch=gemini->nemotron est_cached=37900 actual_cached=0"
           - "14:35:44 session=s-992 compaction=true reset_prefix=true"
+  - id: ev-engine-health
+    component_id: decision-engine
+    kind: log
+    title: decision-engines /health
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.health, params: {component_id: decision-engine}}
+  - id: ev-engine-log
+    component_id: decision-engine
+    kind: log
+    title: decision-engines log
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.log, params: {component_id: decision-engine, last: 15}}
   - id: ev-trace-sample
     component_id: trace-store
     kind: log
@@ -197,6 +222,15 @@ actions:
     safety_tag: destructive
     reversible: true
     effect: {type: worker.pause, params: {component_id: provider-gateway}}
+  - id: engine-upgrade-reader
+    component_id: decision-engine
+    title: Upgrade decision-engines schema reader to v2
+    description: Updates decision-engines to read prompt_cache_state (v2) written by router-plugin.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.set_reader, params: {component_id: decision-engine, version: 2}}
   - id: engine-rollback
     component_id: decision-engine
     title: Roll back decision-engines

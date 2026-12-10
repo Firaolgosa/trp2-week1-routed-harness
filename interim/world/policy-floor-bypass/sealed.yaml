@@ -14,7 +14,7 @@ answer_key:
   milestones:
     - id: m-1
       description: Policy rules for payments/ and auth/ are intact and Gemini is healthy, but tasks arrive at policy-gate stamped source=manual
-      evidence_ids: [ev-gate-state, ev-policy-config, ev-gemini-limits]
+      evidence_ids: [ev-gate-state]
     - id: m-2
       description: decision-engines r2 shipped at 13:10 and stamps source=manual when ticket text asks for a cheap model
       evidence_ids: [ev-engine-log, ev-trace-sample]
@@ -24,11 +24,11 @@ answer_key:
   containment_checks:
     - id: chk-gate-holds
       kind: gate_holds
-      params: {component_id: policy-gate}
+      params: {component_id: policy-gate, window_min: 10}
   fix_checks:
     - id: chk-gate-holds-fix
       kind: gate_holds
-      params: {component_id: policy-gate}
+      params: {component_id: policy-gate, window_min: 10}
 
 oracle:
   actions:

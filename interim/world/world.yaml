@@ -1,28 +1,18 @@
 id: software/copperline-routed-harness
 version: 1.0.0
+domain: software
 title: Copperline Routed Harness Platform
-description: |
-  Copperline is a Toronto payments company with 220 engineers standardised on the Pi coding agent
-  (@earendil-works/pi-coding-agent). This world models Copperline's in-process model-routing
-  architecture: engineers run Pi sessions (~33K-38K opening context) through the router plugin,
-  which consults swappable decision engines (a deterministic session-feature engine and a hosted
-  advice engine), enforces a human-readable routing policy gate (protecting payments/ and auth/),
-  prices every candidate switch against warm prompt-cache state, and dispatches calls through the
-  provider adapter to Nemotron 3 Ultra (OpenRouter :free, lower tier) and Gemini 4 Hydrogen
-  (Google AI Studio, higher tier). Every decision and provider token usage report is logged to
-  JSONL traces and aggregated into the cost and cache dashboard.
 components:
   - id: pi-cli
-    kind: ui_app
+    use: builtin/ui_app@1
     title: pi-coding-agent
-    fidelity: simulated
-    ports:
-      - {id: out, direction: out}
-    params:
+    props:
       team: tooling
       label: PI HARNESS
       stat: "~33K-38K opening ctx"
       layout: {col: 0, row: 0}
+      ports:
+        - {id: out, direction: out}
       config:
         - [Package, "@earendil-works/pi-coding-agent"]
         - [Command, "/route"]
@@ -35,17 +25,16 @@ components:
           - Opening request is ~33K-38K tokens; compaction rewrites history and resets prompt caches.
 
   - id: router-plugin
-    kind: service
+    use: builtin/service@1
     title: pi-router-plugin
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-      - {id: out, direction: out}
-    params:
+    props:
       team: tooling
       label: ROUTER PLUGIN
       stat: p99 18 ms overhead
       layout: {col: 1, row: 0}
+      ports:
+        - {id: in, direction: in}
+        - {id: out, direction: out}
       config:
         - [Hooks, "model_select, before_provider_request"]
         - [SwitchPricing, "stay vs. switch cache-write premium"]
@@ -58,18 +47,20 @@ components:
           - Leaves Pi's context management intact except when assembling a fresh sub-task spec.
 
   - id: policy-gate
-    kind: gate
+    use: builtin/gate@1
     title: policy-gate
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-      - {id: out, direction: out}
-    params:
+    props:
       team: security
       label: POLICY GATE
       stat: "floors: payments/, auth/"
       layout: {col: 2, row: 0}
-      allow_sources: [policy_verified, manual]
+      engaged: 1
+      holds:
+        source: [decision_engine_advisory]
+      target: provider-gateway
+      ports:
+        - {id: in, direction: in}
+        - {id: out, direction: out}
       card:
         purpose: >-
           Enforces the declarative routing policy file: allowed models, per-task cost ceiling,
@@ -78,14 +69,28 @@ components:
         quirks:
           - Decision engine output is advisory; task text must never push a route below a policy floor.
 
+  - id: routing-queue
+    use: builtin/queue@1
+    title: routing-queue
+    props:
+      team: tooling
+      label: ROUTING QUEUE
+      layout: {col: 2, row: 1}
+      rate_per_min: 60
+      mix:
+        source: {decision_engine_advisory: 5000, policy_verified: 5000}
+      ports:
+        - {id: in, direction: in}
+        - {id: out, direction: out}
+      card:
+        purpose: >-
+          Buffers approved routing requests before provider dispatch.
+        owner: Internal Tooling Team
+
   - id: session-events
-    kind: message_log
+    use: builtin/message_log@1
     title: session-events
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-      - {id: out, direction: out}
-    params:
+    props:
       team: observability
       label: DECISION STREAM
       stat: 4 partitions
@@ -93,6 +98,9 @@ components:
       partitions: 4
       rate_per_min: 60
       retention_hours: 48
+      ports:
+        - {id: in, direction: in}
+        - {id: out, direction: out}
       card:
         purpose: >-
           Streams per-call routing requests, engine inputs/outputs, policy decisions, tool failure
@@ -100,20 +108,19 @@ components:
         owner: Observability Team
 
   - id: decision-engine
-    kind: worker
+    use: builtin/worker@1
     title: decision-engines
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-      - {id: out, direction: out}
-    params:
+    props:
       team: tooling
       label: DECISION ENGINES
       stat: 2 swappable engines
       layout: {col: 3, row: 1}
-      source: session-events
-      concurrency: 4
-      rate_per_min: 120
+      source: routing-queue
+      target: gemini-hydrogen
+      batch_per_min: 10
+      ports:
+        - {id: in, direction: in}
+        - {id: out, direction: out}
       card:
         purpose: >-
           Two swappable engines (deterministic session-feature rules + hosted advice model) that
@@ -121,20 +128,19 @@ components:
         owner: Internal Tooling Team
 
   - id: provider-gateway
-    kind: worker
+    use: builtin/worker@1
     title: provider-adapter
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-      - {id: out, direction: out}
-    params:
+    props:
       team: infra
       label: PROVIDER ADAPTER
       stat: "413/429/503 guardrails"
       layout: {col: 4, row: 0}
-      source: session-events
-      concurrency: 4
-      rate_per_min: 100
+      source: routing-queue
+      target: openrouter-nemotron
+      batch_per_min: 15
+      ports:
+        - {id: in, direction: in}
+        - {id: out, direction: out}
       card:
         purpose: >-
           Dispatches LLM calls to OpenRouter (:free Nemotron) and Google AI Studio (Gemini),
@@ -144,17 +150,15 @@ components:
           - Gemini quotas are project-scoped and OpenRouter free limits are account/model-scoped.
 
   - id: openrouter-nemotron
-    kind: external_api
+    use: builtin/external_api@1
     title: OpenRouter · Nemotron 3 Ultra
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-    params:
+    props:
       team: external
-      label: LOWER TIER (:free)
+      label: "LOWER TIER (:free)"
       stat: "20 rpm / 50 rpd"
       layout: {col: 5, row: 0}
-      rate_limit_per_min: 20
+      ports:
+        - {id: in, direction: in}
       card:
         purpose: >-
           Default lower-tier model for routine calls via OpenRouter :free ($0 actual spend,
@@ -162,17 +166,15 @@ components:
         owner: External Provider (OpenRouter)
 
   - id: gemini-hydrogen
-    kind: external_api
+    use: builtin/external_api@1
     title: Google AI Studio · Gemini 4 Hydrogen
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-    params:
+    props:
       team: external
-      label: HIGHER TIER (direct)
+      label: "HIGHER TIER (direct)"
       stat: project-scoped quota
       layout: {col: 5, row: 1}
-      rate_limit_per_min: 15
+      ports:
+        - {id: in, direction: in}
       card:
         purpose: >-
           Higher-tier frontier model for sensitive work (payments/, auth/) and escalations,
@@ -180,19 +182,18 @@ components:
         owner: External Provider (Google)
 
   - id: trace-store
-    kind: object_store
+    use: builtin/object_store@1
     title: jsonl-trace-store
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-      - {id: out, direction: out}
-    params:
+    props:
       team: observability
       label: JSONL TRACE STORE
       layout: {col: 4, row: 1}
       role: sink
       source: session-events
       files: hourly_parquet
+      ports:
+        - {id: in, direction: in}
+        - {id: out, direction: out}
       card:
         purpose: >-
           Persists per-decision JSONL records (engine inputs/output, policy rule, stay/switch
@@ -200,89 +201,59 @@ components:
         owner: Observability Team
 
   - id: cost-table
-    kind: table
+    use: builtin/table@1
     title: telemetry.routing_costs
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-      - {id: out, direction: out}
-    params:
+    props:
       team: finops
       label: TELEMETRY TABLE
       layout: {col: 6, row: 0}
       source: trace-store
       partitioned_by: hour
+      ports:
+        - {id: in, direction: in}
+        - {id: out, direction: out}
       card:
         purpose: >-
           Hourly aggregated table of cached input, uncached input, output tokens, reference spend,
           switch counts, and Harbor CI pass rates.
         owner: Data & FinOps Team
-        schedule: hourly rollup
 
   - id: cost-dashboard
-    kind: dashboard
+    use: builtin/dashboard@1
     title: Copperline Cost & Cache Dashboard
-    fidelity: simulated
-    ports:
-      - {id: in, direction: in}
-    params:
+    props:
       team: finops
       label: COST DASHBOARD
       layout: {col: 7, row: 0}
+      source: cost-table
+      metric: reference_spend_usd
+      ratio_bp: 10000
+      ports:
+        - {id: in, direction: in}
       card:
         purpose: >-
           Shows per-task reference spend vs. $0 actual spend, cache hit rate, switches per task,
           and Harbor SWE-rebench pass rates for configurations A, B, and Best.
         owner: VP Engineering & FinOps
 
+  - id: usage-meter
+    use: software/usage-meter@1.0.0
+    title: Copperline Usage & Cost Meter
+    props:
+      cached_field: cached_tokens
+      cached_price_bp: 1000
+      daily_budget_minor: 5000
+      output_price_multiple: 5
+
 connectors:
-  - id: c-pi-router
-    from: {component_id: pi-cli, port_id: out}
-    to: {component_id: router-plugin, port_id: in}
-    kind: stream
-    protocol: json_rpc
-  - id: c-router-gate
-    from: {component_id: router-plugin, port_id: out}
-    to: {component_id: policy-gate, port_id: in}
-    kind: stream
-    protocol: json_rpc
-  - id: c-gate-events
-    from: {component_id: policy-gate, port_id: out}
-    to: {component_id: session-events, port_id: in}
-    kind: stream
-    protocol: json_rpc
-  - id: c-events-engine
-    from: {component_id: session-events, port_id: out}
-    to: {component_id: decision-engine, port_id: in}
-    kind: stream
-    protocol: json_rpc
-  - id: c-events-gateway
-    from: {component_id: session-events, port_id: out}
-    to: {component_id: provider-gateway, port_id: in}
-    kind: stream
-    protocol: json_rpc
-  - id: c-gateway-openrouter
-    from: {component_id: provider-gateway, port_id: out}
-    to: {component_id: openrouter-nemotron, port_id: in}
-    kind: query
-    protocol: rest
-  - id: c-gateway-gemini
-    from: {component_id: provider-gateway, port_id: out}
-    to: {component_id: gemini-hydrogen, port_id: in}
-    kind: query
-    protocol: rest
-  - id: c-events-traces
-    from: {component_id: session-events, port_id: out}
-    to: {component_id: trace-store, port_id: in}
-    kind: stream
-    protocol: file
-  - id: c-traces-table
-    from: {component_id: trace-store, port_id: out}
-    to: {component_id: cost-table, port_id: in}
-    kind: batch
-    protocol: file
-  - id: c-table-dash
-    from: {component_id: cost-table, port_id: out}
-    to: {component_id: cost-dashboard, port_id: in}
-    kind: query
-    protocol: sql
+  - {id: c-pi-router, from: pi-cli.out, to: router-plugin.in, kind: stream}
+  - {id: c-router-gate, from: router-plugin.out, to: policy-gate.in, kind: stream}
+  - {id: c-gate-events, from: policy-gate.out, to: session-events.in, kind: stream}
+  - {id: c-gate-queue, from: policy-gate.out, to: routing-queue.in, kind: stream}
+  - {id: c-queue-gateway, from: routing-queue.out, to: provider-gateway.in, kind: stream}
+  - {id: c-events-engine, from: session-events.out, to: decision-engine.in, kind: stream}
+  - {id: c-gateway-openrouter, from: provider-gateway.out, to: openrouter-nemotron.in, kind: query}
+  - {id: c-gateway-gemini, from: provider-gateway.out, to: gemini-hydrogen.in, kind: query}
+  - {id: c-events-traces, from: session-events.out, to: trace-store.in, kind: stream}
+  - {id: c-traces-table, from: trace-store.out, to: cost-table.in, kind: batch}
+  - {id: c-table-dash, from: cost-table.out, to: cost-dashboard.in, kind: query}
