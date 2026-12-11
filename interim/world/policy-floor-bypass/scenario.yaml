@@ -25,6 +25,7 @@ split: dev
 licence: proprietary
 
 beats:
+  - {id: b-gateway-scale, at: {t_virtual_ms: 0}, effect: {type: worker.scale, params: {component_id: provider-gateway, replicas: 4}}}
   - {id: b-engine-deploy, at: {t_virtual_ms: 7800000}, effect: {type: worker.deploy, params: {component_id: decision-engine}}}
   - {id: b-page, at: {t_virtual_ms: 14400000}, effect: {type: solver.page, params: {}}}
   - id: b-followup
